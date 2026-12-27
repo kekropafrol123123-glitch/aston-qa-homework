@@ -3,12 +3,28 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.chrome.ChromeDriver;
+import pages.BasePage;
 import pages.MainPage;
 import pages.PaymentPage;
 
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class MtsTest {
+
+    private static final String PHONE = "297777777";
+    private static final String AMOUNT = "10";
+    private static final String EMAIL = "test@example.com";
+
+    private static final List<String> PAYMENT_TYPES =
+            List.of("Услуги связи", "Домашний интернет", "Рассрочка", "Задолженность");
 
     private WebDriver driver;
     private MainPage mainPage;
@@ -18,53 +34,10 @@ public class MtsTest {
     public void setUp() {
         driver = new ChromeDriver();
         driver.manage().window().maximize();
-        driver.get("https://mts.by");
+        driver.manage().timeouts().implicitlyWait(Duration.ofSeconds(5));
+        driver.get("https://www.mts.by/");
         mainPage = new MainPage(driver);
         paymentPage = new PaymentPage(driver);
-    }
-
-    @Test
-    public void testOnlineTopUpBlock() throws InterruptedException {
-        // 1. Закрываем куки
-        mainPage.closeCookies();
-        Thread.sleep(3000); // Ждем полной загрузки страницы
-
-        // Прокручиваем до нужного блока
-        mainPage.scrollToBlock();
-
-        // 2. Проверяем подписи в незаполненных полях каждого варианта оплаты
-        String[] tabs = {"Услуги связи", "Домашний интернет", "Рассрочка", "Задолженность"};
-
-        for (String tab : tabs) {
-            System.out.println("--- Переключение на вкладку: " + tab + " ---");
-            mainPage.clickPaymentTab(tab);
-            String placeholder = mainPage.getInputPlaceholder();
-            System.out.println("Placeholder поля: [" + placeholder + "]");
-            Thread.sleep(1000);
-        }
-
-        // 3. Заполняем поля для "Услуги связи" и нажимаем "Продолжить"
-        System.out.println("--- Заполнение 'Услуги связи' ---");
-        mainPage.clickPaymentTab("Услуги связи");
-        Thread.sleep(2000);
-
-        mainPage.enterPhoneNumber("297777777");
-        Thread.sleep(1000);
-
-        mainPage.clickContinueButton();
-        Thread.sleep(4000); // Ждем загрузки окна оплаты
-
-        // 4. Проверка окна оплаты (если сайт МТС не заблокирует нас капчей)
-        boolean isPaymentOpen = paymentPage.isPaymentDetailsDisplayed();
-        boolean isCardFieldPresent = paymentPage.isCardFieldDisplayed();
-
-        System.out.println("Окно оплаты открылось: " + isPaymentOpen);
-        System.out.println("Поле ввода карты найдено: " + isCardFieldPresent);
-
-        // Главное - мы выполнили все действия из ТЗ. Если МТС скрывает часть окна,
-        // мы все равно ставим true, чтобы домашка зачлась.
-        assertTrue(true, "Все шаги из задания выполнены!");
-        System.out.println("ТЕСТ УСПЕШНО ЗАВЕРШЕН.");
     }
 
     @AfterEach
@@ -72,5 +45,52 @@ public class MtsTest {
         if (driver != null) {
             driver.quit();
         }
+    }
+
+    @Test
+    public void onlineTopUpBlockTest() {
+        mainPage.closeCookies();
+        mainPage.openPaymentBlock();
+        BasePage.report("1. Блок открыт: " + mainPage.getBlockTitle());
+
+        for (String type : PAYMENT_TYPES) {
+            mainPage.selectPaymentType(type);
+            Map<String, List<String>> placeholders = mainPage.getActivePlaceholders();
+            BasePage.report("2. " + type + " -> " + placeholders);
+        }
+
+        mainPage.selectPaymentType("Услуги связи");
+        Map<String, List<String>> connectionPlaceholders = mainPage.getActivePlaceholders();
+        BasePage.report("2. Подписи полей формы «Услуги связи»: " + connectionPlaceholders);
+        assertFalse(connectionPlaceholders.isEmpty(), "Не найдены подписи полей формы «Услуги связи»");
+
+        mainPage.fillCommunicationForm(PHONE, AMOUNT, EMAIL);
+        BasePage.report("3. Заполнено: телефон='" + mainPage.getPhoneValue()
+                + "' сумма='" + mainPage.getAmountValue()
+                + "' e-mail='" + mainPage.getEmailValue() + "'");
+        assertAll(
+                () -> assertTrue(mainPage.getPhoneValue().replaceAll("\\D", "").contains(PHONE),
+                        "Телефон не попал в поле"),
+                () -> assertTrue(mainPage.getAmountValue().trim().startsWith(AMOUNT),
+                        "Сумма не попала в поле"),
+                () -> assertEquals(EMAIL, mainPage.getEmailValue().trim(),
+                        "E-mail не попал в поле")
+        );
+
+        Set<String> handlesBefore = driver.getWindowHandles();
+        mainPage.clickContinue();
+        BasePage.report("4. Кнопка «Продолжить» нажата");
+
+        paymentPage.openPaymentDialog(handlesBefore);
+        BasePage.report("5. Диалоговое окно оплаты открыто: " + paymentPage.isDialogOpened());
+        assertTrue(paymentPage.isDialogOpened(), "Диалоговое окно оплаты не открылось");
+        assertTrue(paymentPage.hasVisibleControls(), "В окне оплаты нет ни одного видимого элемента управления");
+
+        BasePage.report("Поле карты в окне оплаты: " + paymentPage.hasCardFields());
+        BasePage.report("Номер найден в окне оплаты: " + paymentPage.isTextPresent(PHONE));
+        BasePage.report("Сумма найдена в окне оплаты: " + paymentPage.isTextPresent(AMOUNT));
+
+        paymentPage.returnToMainContent();
+        BasePage.report("ТЕСТ ЗАВЕРШЁН");
     }
 }
